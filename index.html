@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1116">
+<title>KPosition</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{--bg:#0e1116;--card:#171b22;--line:#262c36;--fg:#e6e9ee;--dim:#8a93a2;--acc:#4fd1a5;--warn:#f5b84f;--err:#ff6b6b;--blue:#4c8dff}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--fg);font:15px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;flex-direction:column}
+  header{display:flex;align-items:center;justify-content:space-between;padding:calc(10px + env(safe-area-inset-top)) 14px 8px}
+  h1{font-size:19px;margin:0}
+  .st{font-size:12px;color:var(--dim)}
+  .st.ok{color:var(--acc)} .st.warn{color:var(--warn)} .st.err{color:var(--err)}
+  #map{flex:1;min-height:260px;background:#1b2028}
+  .panel{padding:10px 14px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .v{background:var(--card);border-radius:10px;padding:6px 8px}
+  .v.wide{grid-column:span 3;display:flex;justify-content:space-between;align-items:baseline}
+  .k{font-size:10px;color:var(--dim);text-transform:uppercase;letter-spacing:.05em}
+  .n{font:600 16px/1.25 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+  button{appearance:none;border:0;border-radius:11px;background:var(--line);color:var(--fg);font-weight:600;font-size:14px;padding:11px 8px}
+  button.pri{background:var(--acc);color:#05130e;grid-column:span 2;font-size:16px;padding:13px}
+  button.on{background:var(--blue);color:#fff}
+  .me{width:18px;height:18px;border-radius:50%;background:var(--blue);border:3px solid #fff;box-shadow:0 0 0 2px rgba(76,141,255,.4),0 0 10px rgba(76,141,255,.8)}
+</style>
+</head>
+<body>
+  <header>
+    <h1>KPosition</h1>
+    <span class="st" id="st">not started</span>
+  </header>
+
+  <div id="map"></div>
+
+  <div class="panel">
+    <div class="grid">
+      <div class="v wide"><div><div class="k">latitude, longitude</div><div class="n" id="ll">–</div></div><div style="text-align:right"><div class="k">accuracy</div><div class="n" id="acc">–</div></div></div>
+      <div class="v"><div class="k">speed km/h</div><div class="n" id="spd">–</div></div>
+      <div class="v"><div class="k">heading</div><div class="n" id="hdg">–</div></div>
+      <div class="v"><div class="k">altitude m</div><div class="n" id="alt">–</div></div>
+      <div class="v"><div class="k">distance</div><div class="n" id="dist">0 m</div></div>
+      <div class="v"><div class="k">points</div><div class="n" id="pts">0</div></div>
+      <div class="v"><div class="k">last fix</div><div class="n" id="time">–</div></div>
+    </div>
+    <div class="btns">
+      <button class="pri" id="start">Start GPS</button>
+      <button id="follow" class="on">Follow: on</button>
+      <button id="gmaps">Open in Google Maps</button>
+      <button id="layer">Map: streets</button>
+      <button id="clear">Clear track</button>
+    </div>
+  </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const fx = (v, d) => (v == null || isNaN(v)) ? '–' : Number(v).toFixed(d);
+const setSt = (t, c = '') => { $('st').textContent = t; $('st').className = 'st ' + c; };
+
+// ---- Map ----
+const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([56.0, 10.5], 6); // Denmark overview
+const layers = {
+  streets: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'
+  }),
+  satellite: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Imagery &copy; Esri'
+  })
+};
+let layerName = 'streets';
+layers.streets.addTo(map);
+
+const meIcon = L.divIcon({ className: '', html: '<div class="me"></div>', iconSize: [18, 18], iconAnchor: [9, 9] });
+let marker = null, circle = null;
+const track = L.polyline([], { color: '#4c8dff', weight: 4, opacity: .8 }).addTo(map);
+
+let follow = true, first = true, last = null, total = 0, watchId = null;
+
+// Stop following when the user drags the map
+map.on('dragstart', () => { if (follow) toggleFollow(false); });
+
+function toggleFollow(state) {
+  follow = state ?? !follow;
+  $('follow').textContent = 'Follow: ' + (follow ? 'on' : 'off');
+  $('follow').classList.toggle('on', follow);
+  if (follow && last) map.setView(last, Math.max(map.getZoom(), 16));
+}
+
+// ---- GPS ----
+function onPos(p) {
+  const c = p.coords;
+  const ll = L.latLng(c.latitude, c.longitude);
+
+  if (!marker) {
+    marker = L.marker(ll, { icon: meIcon }).addTo(map);
+    circle = L.circle(ll, { radius: c.accuracy, color: '#4c8dff', weight: 1, fillOpacity: .12 }).addTo(map);
+  } else {
+    marker.setLatLng(ll);
+    circle.setLatLng(ll).setRadius(c.accuracy);
+  }
+
+  // Add to track only if accurate enough and moved more than the noise
+  if (c.accuracy <= 50) {
+    if (!last || ll.distanceTo(last) >= Math.max(3, c.accuracy / 2)) {
+      if (last) total += ll.distanceTo(last);
+      track.addLatLng(ll);
+      last = ll;
+    }
+  } else if (!last) {
+    last = ll;
+  }
+
+  if (first) { map.setView(ll, 17); first = false; }
+  else if (follow) map.panTo(ll, { animate: true });
+
+  $('ll').textContent = `${fx(c.latitude, 6)}, ${fx(c.longitude, 6)}`;
+  $('acc').textContent = `± ${fx(c.accuracy, 0)} m`;
+  $('spd').textContent = c.speed == null ? '–' : fx(c.speed * 3.6, 1);
+  $('hdg').textContent = c.heading == null || isNaN(c.heading) ? '–' : fx(c.heading, 0) + '°';
+  $('alt').textContent = c.altitude == null ? '–' : fx(c.altitude, 0);
+  $('dist').textContent = total < 1000 ? `${fx(total, 0)} m` : `${fx(total / 1000, 2)} km`;
+  $('pts').textContent = track.getLatLngs().length;
+  $('time').textContent = new Date(p.timestamp).toLocaleTimeString();
+  setSt(c.accuracy <= 30 ? 'live · good fix' : 'live · weak fix', c.accuracy <= 30 ? 'ok' : 'warn');
+}
+
+function onErr(e) {
+  const msg = { 1: 'permission denied', 2: 'position unavailable', 3: 'timed out – retrying' }[e.code] || e.message;
+  setSt(msg, e.code === 3 ? 'warn' : 'err');
+}
+
+$('start').onclick = () => {
+  if (!('geolocation' in navigator)) { setSt('GPS not supported', 'err'); return; }
+  if (!window.isSecureContext) { setSt('needs HTTPS', 'err'); return; }
+  if (watchId != null) {
+    navigator.geolocation.clearWatch(watchId); watchId = null;
+    $('start').textContent = 'Start GPS'; setSt('stopped');
+    return;
+  }
+  setSt('waiting for fix…', 'warn');
+  watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  $('start').textContent = 'Stop GPS';
+};
+
+$('follow').onclick = () => toggleFollow();
+
+$('gmaps').onclick = () => {
+  const p = marker ? marker.getLatLng() : null;
+  if (!p) { setSt('no position yet', 'warn'); return; }
+  window.open(`https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lng.toFixed(6)}`, '_blank');
+};
+
+$('layer').onclick = () => {
+  map.removeLayer(layers[layerName]);
+  layerName = layerName === 'streets' ? 'satellite' : 'streets';
+  layers[layerName].addTo(map);
+  $('layer').textContent = 'Map: ' + layerName;
+};
+
+$('clear').onclick = () => {
+  track.setLatLngs([]);
+  total = 0;
+  last = marker ? marker.getLatLng() : null;
+  $('dist').textContent = '0 m';
+  $('pts').textContent = '0';
+};
+</script>
+</body>
+</html>
