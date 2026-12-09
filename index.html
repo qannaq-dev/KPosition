@@ -53,6 +53,7 @@
       <button id="gmaps">Open in Google Maps</button>
       <button id="layer">Map: streets</button>
       <button id="clear">Clear track</button>
+      <button id="battery" style="display:none">Battery settings</button>
     </div>
   </div>
 
@@ -64,10 +65,9 @@ if (window.androidBridge) document.write('<script src="capacitor.js"><\/script>'
 <script>
 const $ = id => document.getElementById(id);
 const IS_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-const BG = IS_APP ? Capacitor.registerPlugin('BackgroundGeolocation') : null;
-const Notif = IS_APP ? Capacitor.registerPlugin('LocalNotifications') : null;
-const STORE_KEY = 'kposition.track.v1';
-const STATE_KEY = 'kposition.tracking';
+const Tracker = IS_APP ? Capacitor.registerPlugin('Tracker') : null;
+const STORE_KEY = 'kposition.track.v1';   // web version only; the app stores the track natively
+
 const fx = (v, d) => (v == null || isNaN(v)) ? '–' : Number(v).toFixed(d);
 const setSt = (t, c = '') => { $('st').textContent = t; $('st').className = 'st ' + c; };
 
@@ -88,158 +88,190 @@ const meIcon = L.divIcon({ className: '', html: '<div class="me"></div>', iconSi
 let marker = null, circle = null;
 const track = L.polyline([], { color: '#4c8dff', weight: 4, opacity: .8 }).addTo(map);
 
-let follow = true, first = true, last = null, total = 0, watchId = null, bgId = null;
-let points = []; // saved track: {lat, lng, t, acc, alt, spd}
+let follow = true, first = true, total = 0, running = false;
+let points = [];      // {lat, lng, t, acc, alt, spd}
+let lastFixT = 0;
 
-// ---- Saved track (survives closing the app) ----
-function saveTrack() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify({ total, points })); } catch (e) {}
-}
-function loadTrack() {
-  try {
-    const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (!d || !Array.isArray(d.points)) return;
-    points = d.points; total = d.total || 0;
-    track.setLatLngs(points.map(p => [p.lat, p.lng]));
-    if (points.length) {
-      const p = points[points.length - 1];
-      last = L.latLng(p.lat, p.lng);
-      map.setView(last, 16);
-      first = false;
-    }
-    updateTrackInfo();
-  } catch (e) {}
-}
-function updateTrackInfo() {
-  $('dist').textContent = total < 1000 ? `${fx(total, 0)} m` : `${fx(total / 1000, 2)} km`;
-  $('pts').textContent = points.length;
-}
-
-// Stop following when the user drags the map
 map.on('dragstart', () => { if (follow) toggleFollow(false); });
 
 function toggleFollow(state) {
   follow = state ?? !follow;
   $('follow').textContent = 'Follow: ' + (follow ? 'on' : 'off');
   $('follow').classList.toggle('on', follow);
-  if (follow && last) map.setView(last, Math.max(map.getZoom(), 16));
+  const p = marker ? marker.getLatLng() : lastPoint();
+  if (follow && p) map.setView(p, Math.max(map.getZoom(), 16));
 }
 
-// ---- GPS ----
-function onPos(p) {
-  const c = p.coords;
-  const ll = L.latLng(c.latitude, c.longitude);
+const lastPoint = () => points.length ? L.latLng(points[points.length - 1].lat, points[points.length - 1].lng) : null;
 
+// ---- Display ----
+function showFix(f) {   // f = {lat, lng, acc, alt, spd, hdg, t}
+  const ll = L.latLng(f.lat, f.lng);
   if (!marker) {
     marker = L.marker(ll, { icon: meIcon }).addTo(map);
-    circle = L.circle(ll, { radius: c.accuracy, color: '#4c8dff', weight: 1, fillOpacity: .12 }).addTo(map);
+    circle = L.circle(ll, { radius: f.acc || 0, color: '#4c8dff', weight: 1, fillOpacity: .12 }).addTo(map);
   } else {
     marker.setLatLng(ll);
-    circle.setLatLng(ll).setRadius(c.accuracy);
+    circle.setLatLng(ll).setRadius(f.acc || 0);
   }
-
-  // Add to track only if accurate enough and moved more than the noise
-  if (c.accuracy <= 50) {
-    if (!last || ll.distanceTo(last) >= Math.max(3, c.accuracy / 2)) {
-      if (last) total += ll.distanceTo(last);
-      track.addLatLng(ll);
-      points.push({ lat: +c.latitude.toFixed(6), lng: +c.longitude.toFixed(6), t: p.timestamp,
-                    acc: Math.round(c.accuracy), alt: c.altitude == null ? null : Math.round(c.altitude),
-                    spd: c.speed == null ? null : +c.speed.toFixed(2) });
-      last = ll;
-      saveTrack();
-    }
-  } else if (!last) {
-    last = ll;
-  }
-
   if (first) { map.setView(ll, 17); first = false; }
   else if (follow) map.panTo(ll, { animate: true });
 
-  $('ll').textContent = `${fx(c.latitude, 6)}, ${fx(c.longitude, 6)}`;
-  $('acc').textContent = `± ${fx(c.accuracy, 0)} m`;
-  $('spd').textContent = c.speed == null ? '–' : fx(c.speed * 3.6, 1);
-  $('hdg').textContent = c.heading == null || isNaN(c.heading) ? '–' : fx(c.heading, 0) + '°';
-  $('alt').textContent = c.altitude == null ? '–' : fx(c.altitude, 0);
+  $('ll').textContent = `${fx(f.lat, 6)}, ${fx(f.lng, 6)}`;
+  $('acc').textContent = f.acc == null ? '–' : `± ${fx(f.acc, 0)} m`;
+  $('spd').textContent = f.spd == null ? '–' : fx(f.spd * 3.6, 1);
+  $('hdg').textContent = f.hdg == null || isNaN(f.hdg) ? '–' : fx(f.hdg, 0) + '°';
+  $('alt').textContent = f.alt == null ? '–' : fx(f.alt, 0);
+  $('time').textContent = new Date(f.t).toLocaleTimeString();
+  const good = f.acc != null && f.acc <= 30;
+  setSt(`${IS_APP ? 'tracking' : 'live'} · ${good ? 'good' : 'weak'} fix`, good ? 'ok' : 'warn');
+}
+
+function addPoints(arr) {
+  for (const p of arr) {
+    points.push(p);
+    track.addLatLng([p.lat, p.lng]);
+  }
   updateTrackInfo();
-  $('time').textContent = new Date(p.timestamp).toLocaleTimeString();
-  const mode = IS_APP ? 'tracking' : 'live';
-  setSt(c.accuracy <= 30 ? `${mode} · good fix` : `${mode} · weak fix`, c.accuracy <= 30 ? 'ok' : 'warn');
 }
 
-function onErr(e) {
-  const msg = { 1: 'permission denied', 2: 'position unavailable', 3: 'timed out – retrying' }[e.code] || e.message;
-  setSt(msg, e.code === 3 ? 'warn' : 'err');
+function updateTrackInfo() {
+  $('dist').textContent = total < 1000 ? `${fx(total, 0)} m` : `${fx(total / 1000, 2)} km`;
+  $('pts').textContent = points.length;
 }
 
-// ---- Start / stop ----
-const running = () => watchId != null || bgId != null;
+function resetTrack() {
+  points = []; total = 0;
+  track.setLatLngs([]);
+  updateTrackInfo();
+}
 
 function setRunningUI(on) {
+  running = on;
   $('start').textContent = on ? (IS_APP ? 'Stop tracking' : 'Stop GPS') : (IS_APP ? 'Start tracking' : 'Start GPS');
   $('start').style.background = on ? 'var(--err)' : '';
-  try { localStorage.setItem(STATE_KEY, on ? '1' : '0'); } catch (e) {}
 }
 
-// App: background service with a permanent notification
-async function startApp() {
-  try {
-    // Android 13+ needs notification permission to show the "tracking" notification
-    const perm = await Notif.checkPermissions();
-    if (perm.display !== 'granted') await Notif.requestPermissions();
-  } catch (e) { /* older Android - not needed */ }
+// =====================================================================
+// App version: native background service (keeps running when swiped away)
+// =====================================================================
+async function appSync() {
+  const st = await Tracker.getStatus();
+  if (st.running !== running) setRunningUI(st.running);
 
-  setSt('waiting for fix…', 'warn');
-  bgId = await BG.addWatcher({
-    backgroundTitle: 'KPosition is tracking',
-    backgroundMessage: 'Open KPosition and tap Stop to end tracking.',
-    requestPermissions: true,
-    stale: false,
-    distanceFilter: 0
-  }, (loc, err) => {
-    if (err) {
-      if (err.code === 'NOT_AUTHORIZED') {
-        setSt('location permission denied', 'err');
-        if (confirm('KPosition needs location permission.\n\nOpen settings now?')) BG.openSettings();
-        stop();
-      } else setSt('error: ' + (err.message || err.code), 'err');
-      return;
-    }
-    if (!loc) return;
-    // Convert to the same shape as the browser's position object
-    onPos({ timestamp: loc.time || Date.now(), coords: {
-      latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy,
-      altitude: loc.altitude, speed: loc.speed, heading: loc.bearing
-    }});
+  // Fetch any new points recorded by the service
+  if (st.count < points.length) resetTrack();          // track was cleared
+  if (st.count > points.length) {
+    const r = await Tracker.getPoints({ since: points.length });
+    addPoints(r.points);
+  }
+  total = st.total || 0;
+  updateTrackInfo();
+
+  if (st.fix && st.fix.t !== lastFixT) { lastFixT = st.fix.t; showFix(st.fix); }
+  else if (!st.fix && points.length && first) { map.setView(lastPoint(), 16); first = false; }
+
+  if (st.running && st.gpsOff) setSt('GPS is turned off', 'err');
+  else if (st.running && !st.fix) setSt('waiting for fix…', 'warn');
+  else if (!st.running && !$('st').textContent.startsWith('location')) setSt('stopped');
+}
+
+let pollTimer = null;
+function appPoll() {
+  clearTimeout(pollTimer);
+  appSync().catch(e => setSt('error: ' + e.message, 'err')).finally(() => {
+    pollTimer = setTimeout(appPoll, document.hidden ? 10000 : 1500);
   });
-  setRunningUI(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && IS_APP) appPoll(); });
+
+async function appStart() {
+  setSt('starting…', 'warn');
+  try {
+    await Tracker.start();
+    setRunningUI(true);
+  } catch (e) {
+    if (e.code === 'NOT_AUTHORIZED') {
+      setSt('location permission denied', 'err');
+      if (confirm('KPosition needs precise location permission.\n\nOpen app settings now?')) Tracker.openAppSettings();
+    } else setSt('error: ' + e.message, 'err');
+  }
+  appPoll();
 }
 
-// Web: normal browser GPS (only while the page is open)
-function startWeb() {
-  if (!('geolocation' in navigator)) { setSt('GPS not supported', 'err'); return; }
-  if (!window.isSecureContext) { setSt('needs HTTPS', 'err'); return; }
-  setSt('waiting for fix…', 'warn');
-  watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-  setRunningUI(true);
-}
-
-async function stop() {
-  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
-  if (bgId != null) { const id = bgId; bgId = null; try { await BG.removeWatcher({ id }); } catch (e) {} }
+async function appStop() {
+  await Tracker.stop();
   setRunningUI(false);
   setSt('stopped');
 }
 
+// =====================================================================
+// Web version: browser GPS (only while the page is open)
+// =====================================================================
+let watchId = null;
+
+function webSave() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ total, points })); } catch (e) {}
+}
+function webLoad() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (!d || !Array.isArray(d.points)) return;
+    total = d.total || 0;
+    addPoints(d.points);
+    if (points.length) { map.setView(lastPoint(), 16); first = false; }
+  } catch (e) {}
+}
+
+function webOnPos(p) {
+  const c = p.coords;
+  const f = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, alt: c.altitude, spd: c.speed, hdg: c.heading, t: p.timestamp };
+  showFix(f);
+  // Same filter as the app: ignore weak fixes and GPS wobble
+  if (c.accuracy > 50) return;
+  const ll = L.latLng(f.lat, f.lng), last = lastPoint();
+  if (last) {
+    const d = ll.distanceTo(last);
+    if (d < Math.max(3, c.accuracy / 2)) return;
+    total += d;
+  }
+  addPoints([{ lat: +f.lat.toFixed(6), lng: +f.lng.toFixed(6), t: f.t, acc: Math.round(c.accuracy),
+               alt: c.altitude == null ? null : Math.round(c.altitude), spd: c.speed == null ? null : +c.speed.toFixed(2) }]);
+  webSave();
+}
+
+function webOnErr(e) {
+  const msg = { 1: 'permission denied', 2: 'position unavailable', 3: 'timed out – retrying' }[e.code] || e.message;
+  setSt(msg, e.code === 3 ? 'warn' : 'err');
+}
+
+function webStart() {
+  if (!('geolocation' in navigator)) { setSt('GPS not supported', 'err'); return; }
+  if (!window.isSecureContext) { setSt('needs HTTPS', 'err'); return; }
+  setSt('waiting for fix…', 'warn');
+  watchId = navigator.geolocation.watchPosition(webOnPos, webOnErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  setRunningUI(true);
+}
+
+function webStop() {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null;
+  setRunningUI(false);
+  setSt('stopped');
+}
+
+// =====================================================================
+// Buttons
+// =====================================================================
 $('start').onclick = () => {
-  if (running()) { stop(); return; }
-  IS_APP ? startApp().catch(e => setSt('error: ' + e.message, 'err')) : startWeb();
+  if (IS_APP) running ? appStop() : appStart();
+  else running ? webStop() : webStart();
 };
 
 $('follow').onclick = () => toggleFollow();
 
 $('gmaps').onclick = () => {
-  const p = marker ? marker.getLatLng() : null;
+  const p = marker ? marker.getLatLng() : lastPoint();
   if (!p) { setSt('no position yet', 'warn'); return; }
   window.open(`https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lng.toFixed(6)}`, '_blank');
 };
@@ -251,23 +283,23 @@ $('layer').onclick = () => {
   $('layer').textContent = 'Map: ' + layerName;
 };
 
-$('clear').onclick = () => {
+$('clear').onclick = async () => {
   if (points.length && !confirm(`Clear the saved track (${points.length} points)?`)) return;
-  track.setLatLngs([]);
-  points = [];
-  total = 0;
-  last = marker ? marker.getLatLng() : null;
-  saveTrack();
-  updateTrackInfo();
+  if (IS_APP) await Tracker.clear();
+  resetTrack();
+  if (!IS_APP) webSave();
 };
 
+$('battery').onclick = () => Tracker.openAppSettings();
+
 // ---- On load ----
-let wasTracking = false;
-try { wasTracking = localStorage.getItem(STATE_KEY) === '1'; } catch (e) {}
 setRunningUI(false);
-loadTrack();
-// If the app was fully closed while tracking, say so (the service stops with it)
-if (wasTracking) setSt('tracking stopped when the app was closed', 'warn');
+if (IS_APP) {
+  $('battery').style.display = '';
+  appPoll();             // picks up a service that is already running
+} else {
+  webLoad();
+}
 </script>
 </body>
 </html>

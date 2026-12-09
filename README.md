@@ -21,10 +21,12 @@ Local build: `npm ci && npm run sync`, then open `android/` in Android Studio.
 
 ### Background tracking (app only)
 
-- **Start tracking** starts a background service with a permanent notification.
-- Home button, Back button or switching apps: tracking keeps going.
-- **Stop tracking** in the app ends it.
-- Swiping the app away from the recent-apps list also stops it (the service is tied to the app).
-- The track is saved on the phone and reloaded when the app opens.
+Tracking runs in a native Android foreground service (`TrackingService.java`), not in the web page:
+
+- **Start tracking** starts the service; a permanent notification shows points and distance.
+- It keeps recording when the app is in the background **or swiped away** from recent apps.
+- It stops only when you tap **Stop tracking** in the app.
+- Points are saved by the service to `track.csv` in the app's private storage; the page reads them through the small `Tracker` plugin (`TrackerPlugin.java`).
+- **Battery settings** opens the app's settings page - set battery use to *Unrestricted* if your phone pauses it.
 
 Roadmap: GPX export → optional upload.

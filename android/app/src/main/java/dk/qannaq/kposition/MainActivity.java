@@ -9,11 +9,12 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(TrackerPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
         // Back button sends the app to the background instead of closing it,
-        // so a running tracking service keeps going. Stop it from the app.
+        // so the page stays loaded. (Tracking runs in its own service either way.)
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {

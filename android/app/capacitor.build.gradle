@@ -8,8 +8,7 @@ android {
 }
 
 dependencies {
-    implementation project(':capacitor-community-background-geolocation')
-    implementation project(':capacitor-local-notifications')
+
 
 }
 
