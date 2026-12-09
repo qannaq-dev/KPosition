@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">KPosition</string>
+    <string name="title_activity_main">KPosition</string>
+    <string name="package_name">dk.qannaq.kposition</string>
+    <string name="custom_url_scheme">dk.qannaq.kposition</string>
+</resources>
