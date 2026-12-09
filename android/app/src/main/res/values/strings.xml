@@ -4,4 +4,6 @@
     <string name="title_activity_main">KPosition</string>
     <string name="package_name">dk.qannaq.kposition</string>
     <string name="custom_url_scheme">dk.qannaq.kposition</string>
+    <string name="capacitor_background_geolocation_notification_channel_name">Background tracking</string>
+    <string name="capacitor_background_geolocation_notification_color">#4c8dff</string>
 </resources>

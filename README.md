@@ -19,4 +19,12 @@ The same page is wrapped as an Android app with [Capacitor](https://capacitorjs.
 
 Local build: `npm ci && npm run sync`, then open `android/` in Android Studio.
 
-Roadmap: background tracking service with start/stop notification → GPX export → optional upload.
+### Background tracking (app only)
+
+- **Start tracking** starts a background service with a permanent notification.
+- Home button, Back button or switching apps: tracking keeps going.
+- **Stop tracking** in the app ends it.
+- Swiping the app away from the recent-apps list also stops it (the service is tied to the app).
+- The track is saved on the phone and reloaded when the app opens.
+
+Roadmap: GPX export → optional upload.

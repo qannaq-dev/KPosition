@@ -1,5 +1,8 @@
 {
   "appId": "dk.qannaq.kposition",
   "appName": "KPosition",
-  "webDir": "www"
+  "webDir": "www",
+  "android": {
+    "useLegacyBridge": true
+  }
 }

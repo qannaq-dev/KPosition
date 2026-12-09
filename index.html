@@ -58,7 +58,16 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
+// In the Android app, load Capacitor so we can use the background-location service.
+if (window.androidBridge) document.write('<script src="capacitor.js"><\/script>');
+</script>
+<script>
 const $ = id => document.getElementById(id);
+const IS_APP = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const BG = IS_APP ? Capacitor.registerPlugin('BackgroundGeolocation') : null;
+const Notif = IS_APP ? Capacitor.registerPlugin('LocalNotifications') : null;
+const STORE_KEY = 'kposition.track.v1';
+const STATE_KEY = 'kposition.tracking';
 const fx = (v, d) => (v == null || isNaN(v)) ? '–' : Number(v).toFixed(d);
 const setSt = (t, c = '') => { $('st').textContent = t; $('st').className = 'st ' + c; };
 
@@ -79,7 +88,32 @@ const meIcon = L.divIcon({ className: '', html: '<div class="me"></div>', iconSi
 let marker = null, circle = null;
 const track = L.polyline([], { color: '#4c8dff', weight: 4, opacity: .8 }).addTo(map);
 
-let follow = true, first = true, last = null, total = 0, watchId = null;
+let follow = true, first = true, last = null, total = 0, watchId = null, bgId = null;
+let points = []; // saved track: {lat, lng, t, acc, alt, spd}
+
+// ---- Saved track (survives closing the app) ----
+function saveTrack() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify({ total, points })); } catch (e) {}
+}
+function loadTrack() {
+  try {
+    const d = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (!d || !Array.isArray(d.points)) return;
+    points = d.points; total = d.total || 0;
+    track.setLatLngs(points.map(p => [p.lat, p.lng]));
+    if (points.length) {
+      const p = points[points.length - 1];
+      last = L.latLng(p.lat, p.lng);
+      map.setView(last, 16);
+      first = false;
+    }
+    updateTrackInfo();
+  } catch (e) {}
+}
+function updateTrackInfo() {
+  $('dist').textContent = total < 1000 ? `${fx(total, 0)} m` : `${fx(total / 1000, 2)} km`;
+  $('pts').textContent = points.length;
+}
 
 // Stop following when the user drags the map
 map.on('dragstart', () => { if (follow) toggleFollow(false); });
@@ -109,7 +143,11 @@ function onPos(p) {
     if (!last || ll.distanceTo(last) >= Math.max(3, c.accuracy / 2)) {
       if (last) total += ll.distanceTo(last);
       track.addLatLng(ll);
+      points.push({ lat: +c.latitude.toFixed(6), lng: +c.longitude.toFixed(6), t: p.timestamp,
+                    acc: Math.round(c.accuracy), alt: c.altitude == null ? null : Math.round(c.altitude),
+                    spd: c.speed == null ? null : +c.speed.toFixed(2) });
       last = ll;
+      saveTrack();
     }
   } else if (!last) {
     last = ll;
@@ -123,10 +161,10 @@ function onPos(p) {
   $('spd').textContent = c.speed == null ? '–' : fx(c.speed * 3.6, 1);
   $('hdg').textContent = c.heading == null || isNaN(c.heading) ? '–' : fx(c.heading, 0) + '°';
   $('alt').textContent = c.altitude == null ? '–' : fx(c.altitude, 0);
-  $('dist').textContent = total < 1000 ? `${fx(total, 0)} m` : `${fx(total / 1000, 2)} km`;
-  $('pts').textContent = track.getLatLngs().length;
+  updateTrackInfo();
   $('time').textContent = new Date(p.timestamp).toLocaleTimeString();
-  setSt(c.accuracy <= 30 ? 'live · good fix' : 'live · weak fix', c.accuracy <= 30 ? 'ok' : 'warn');
+  const mode = IS_APP ? 'tracking' : 'live';
+  setSt(c.accuracy <= 30 ? `${mode} · good fix` : `${mode} · weak fix`, c.accuracy <= 30 ? 'ok' : 'warn');
 }
 
 function onErr(e) {
@@ -134,17 +172,68 @@ function onErr(e) {
   setSt(msg, e.code === 3 ? 'warn' : 'err');
 }
 
-$('start').onclick = () => {
+// ---- Start / stop ----
+const running = () => watchId != null || bgId != null;
+
+function setRunningUI(on) {
+  $('start').textContent = on ? (IS_APP ? 'Stop tracking' : 'Stop GPS') : (IS_APP ? 'Start tracking' : 'Start GPS');
+  $('start').style.background = on ? 'var(--err)' : '';
+  try { localStorage.setItem(STATE_KEY, on ? '1' : '0'); } catch (e) {}
+}
+
+// App: background service with a permanent notification
+async function startApp() {
+  try {
+    // Android 13+ needs notification permission to show the "tracking" notification
+    const perm = await Notif.checkPermissions();
+    if (perm.display !== 'granted') await Notif.requestPermissions();
+  } catch (e) { /* older Android - not needed */ }
+
+  setSt('waiting for fix…', 'warn');
+  bgId = await BG.addWatcher({
+    backgroundTitle: 'KPosition is tracking',
+    backgroundMessage: 'Open KPosition and tap Stop to end tracking.',
+    requestPermissions: true,
+    stale: false,
+    distanceFilter: 0
+  }, (loc, err) => {
+    if (err) {
+      if (err.code === 'NOT_AUTHORIZED') {
+        setSt('location permission denied', 'err');
+        if (confirm('KPosition needs location permission.\n\nOpen settings now?')) BG.openSettings();
+        stop();
+      } else setSt('error: ' + (err.message || err.code), 'err');
+      return;
+    }
+    if (!loc) return;
+    // Convert to the same shape as the browser's position object
+    onPos({ timestamp: loc.time || Date.now(), coords: {
+      latitude: loc.latitude, longitude: loc.longitude, accuracy: loc.accuracy,
+      altitude: loc.altitude, speed: loc.speed, heading: loc.bearing
+    }});
+  });
+  setRunningUI(true);
+}
+
+// Web: normal browser GPS (only while the page is open)
+function startWeb() {
   if (!('geolocation' in navigator)) { setSt('GPS not supported', 'err'); return; }
   if (!window.isSecureContext) { setSt('needs HTTPS', 'err'); return; }
-  if (watchId != null) {
-    navigator.geolocation.clearWatch(watchId); watchId = null;
-    $('start').textContent = 'Start GPS'; setSt('stopped');
-    return;
-  }
   setSt('waiting for fix…', 'warn');
   watchId = navigator.geolocation.watchPosition(onPos, onErr, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
-  $('start').textContent = 'Stop GPS';
+  setRunningUI(true);
+}
+
+async function stop() {
+  if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; }
+  if (bgId != null) { const id = bgId; bgId = null; try { await BG.removeWatcher({ id }); } catch (e) {} }
+  setRunningUI(false);
+  setSt('stopped');
+}
+
+$('start').onclick = () => {
+  if (running()) { stop(); return; }
+  IS_APP ? startApp().catch(e => setSt('error: ' + e.message, 'err')) : startWeb();
 };
 
 $('follow').onclick = () => toggleFollow();
@@ -163,12 +252,22 @@ $('layer').onclick = () => {
 };
 
 $('clear').onclick = () => {
+  if (points.length && !confirm(`Clear the saved track (${points.length} points)?`)) return;
   track.setLatLngs([]);
+  points = [];
   total = 0;
   last = marker ? marker.getLatLng() : null;
-  $('dist').textContent = '0 m';
-  $('pts').textContent = '0';
+  saveTrack();
+  updateTrackInfo();
 };
+
+// ---- On load ----
+let wasTracking = false;
+try { wasTracking = localStorage.getItem(STATE_KEY) === '1'; } catch (e) {}
+setRunningUI(false);
+loadTrack();
+// If the app was fully closed while tracking, say so (the service stops with it)
+if (wasTracking) setSt('tracking stopped when the app was closed', 'warn');
 </script>
 </body>
 </html>
