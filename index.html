@@ -52,6 +52,7 @@
       <button id="follow" class="on">Follow: on</button>
       <button id="gmaps">Open in Google Maps</button>
       <button id="layer">Map: streets</button>
+      <button id="export">Export CSV</button>
       <button id="clear">Clear track</button>
       <button id="mode" class="apponly" style="display:none">Mode: precise</button>
       <button id="autopause" class="apponly on" style="display:none">Auto-pause: on</button>
@@ -301,6 +302,35 @@ $('clear').onclick = async () => {
 };
 
 $('battery').onclick = () => Tracker.openAppSettings();
+
+// ---- Export ----
+function pointsToCsv(pts) {
+  const rows = ['time,time_ms,lat,lng,accuracy_m,altitude_m,speed_ms'];
+  for (const p of pts) {
+    rows.push([new Date(p.t).toISOString(), p.t, p.lat, p.lng, p.acc ?? '', p.alt ?? '', p.spd ?? ''].join(','));
+  }
+  return rows.join('\n') + '\n';
+}
+
+$('export').onclick = async () => {
+  if (!points.length) { setSt('no points to export', 'warn'); return; }
+  if (IS_APP) {
+    try { await Tracker.exportCsv(); }
+    catch (e) { setSt('export failed: ' + e.message, 'err'); }
+    return;
+  }
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const name = `kposition-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}.csv`;
+  const blob = new Blob([pointsToCsv(points)], { type: 'text/csv' });
+  const file = new File([blob], name, { type: 'text/csv' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: 'KPosition track' }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+};
 
 $('mode').onclick = async () => {
   const next = appMode === 'precise' ? 'economy' : 'precise';

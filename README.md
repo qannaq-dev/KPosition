@@ -31,4 +31,15 @@ Tracking runs in a native Android foreground service (`TrackingService.java`), n
 - **Auto-pause**: after 3 min within ~30 m, location is turned off; the phone's significant-motion sensor turns it back on when you move (backup check every 5 min).
 - **Battery settings** opens the app's settings page - set battery use to *Unrestricted* if your phone pauses it.
 
-Roadmap: GPX export → optional upload.
+### Export
+
+**Export CSV** shares the whole track as `kposition-YYYYMMDD-HHMM.csv`:
+
+```
+time,time_ms,lat,lng,accuracy_m,altitude_m,speed_ms
+2026-12-09T13:32:00+01:00,1765283520000,55.676098,12.568337,8,23,1.42
+```
+
+In the app it opens the Android share menu; on the web it shares or downloads the file.
+
+Roadmap: automatic periodic export → optional upload.

@@ -129,6 +129,32 @@ public class TrackerPlugin extends Plugin {
         call.resolve(status());
     }
 
+    /** Writes the track to a CSV file and opens the Android share menu. */
+    @PluginMethod
+    public void exportCsv(PluginCall call) {
+        Context ctx = getContext();
+        if (TrackStore.count(ctx) == 0) { call.reject("No points to export", "EMPTY"); return; }
+        try {
+            java.io.File f = TrackStore.exportCsv(ctx);
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(ctx,
+                    ctx.getPackageName() + ".fileprovider", f);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/csv");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, "KPosition track " + f.getName());
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(send, "Export track");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(chooser);
+            JSObject r = new JSObject();
+            r.put("file", f.getName());
+            r.put("bytes", f.length());
+            call.resolve(r);
+        } catch (Exception e) {
+            call.reject("Export failed: " + e.getMessage());
+        }
+    }
+
     /** Opens this app's settings page (battery: set to Unrestricted). */
     @PluginMethod
     public void openAppSettings(PluginCall call) {

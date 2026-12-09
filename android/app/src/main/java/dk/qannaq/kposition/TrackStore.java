@@ -32,6 +32,20 @@ final class TrackStore {
     /** Latest fix from the GPS, saved or not (for the live marker). */
     static volatile Location lastFix = null;
 
+    /** All saved lines, loaded from the file once and kept in memory. */
+    private static List<String> lines = null;
+
+    private static void ensureLoaded(Context c) {
+        if (lines != null) return;
+        lines = new ArrayList<>();
+        File f = file(c);
+        if (!f.exists()) return;
+        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+            String s;
+            while ((s = r.readLine()) != null) if (!s.isEmpty()) lines.add(s);
+        } catch (IOException ignored) {}
+    }
+
     private TrackStore() {}
 
     private static SharedPreferences prefs(Context c) {
@@ -66,11 +80,13 @@ final class TrackStore {
                 l.getTime(), l.getLatitude(), l.getLongitude(), Math.round(acc),
                 l.hasAltitude() ? String.valueOf(Math.round(l.getAltitude())) : "",
                 l.hasSpeed() ? String.format(Locale.US, "%.2f", l.getSpeed()) : "");
+        ensureLoaded(c);
         try (FileWriter w = new FileWriter(file(c), true)) {
             w.write(line);
         } catch (IOException e) {
             return false;
         }
+        lines.add(line.trim());
 
         p.edit()
                 .putLong("lastLat", Double.doubleToRawLongBits(l.getLatitude()))
@@ -83,17 +99,33 @@ final class TrackStore {
 
     /** Points from index `since` onwards, each as the split CSV fields. */
     static synchronized List<String[]> read(Context c, int since) {
+        ensureLoaded(c);
         List<String[]> out = new ArrayList<>();
-        File f = file(c);
-        if (!f.exists()) return out;
-        try (BufferedReader r = new BufferedReader(new FileReader(f))) {
-            String s;
-            int i = 0;
-            while ((s = r.readLine()) != null) {
-                if (s.isEmpty()) continue;
-                if (i++ >= since) out.add(s.split(",", -1));
+        for (int i = Math.max(0, since); i < lines.size(); i++) out.add(lines.get(i).split(",", -1));
+        return out;
+    }
+
+    /** Writes the whole track as a CSV file with a header, for sharing. */
+    static synchronized File exportCsv(Context c) throws IOException {
+        ensureLoaded(c);
+        java.text.SimpleDateFormat iso = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US);
+        java.text.SimpleDateFormat stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.US);
+        File dir = new File(c.getCacheDir(), "export");
+        //noinspection ResultOfMethodCallIgnored
+        dir.mkdirs();
+        File[] old = dir.listFiles();
+        if (old != null) for (File o : old) //noinspection ResultOfMethodCallIgnored
+            o.delete();
+        File out = new File(dir, "kposition-" + stamp.format(new java.util.Date()) + ".csv");
+        try (FileWriter w = new FileWriter(out)) {
+            w.write("time,time_ms,lat,lng,accuracy_m,altitude_m,speed_ms\n");
+            for (String line : lines) {
+                String[] f = line.split(",", -1);
+                String t = "";
+                try { t = iso.format(new java.util.Date(Long.parseLong(f[0]))); } catch (NumberFormatException ignored) {}
+                w.write(t + "," + line + "\n");
             }
-        } catch (IOException ignored) {}
+        }
         return out;
     }
 
@@ -106,6 +138,7 @@ final class TrackStore {
     static synchronized void clear(Context c) {
         //noinspection ResultOfMethodCallIgnored
         file(c).delete();
+        lines = new ArrayList<>();
         prefs(c).edit().remove("lastLat").remove("lastLng").remove("total").remove("count").apply();
     }
 
