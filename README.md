@@ -27,6 +27,8 @@ Tracking runs in a native Android foreground service (`TrackingService.java`), n
 - It keeps recording when the app is in the background **or swiped away** from recent apps.
 - It stops only when you tap **Stop tracking** in the app.
 - Points are saved by the service to `track.csv` in the app's private storage; the page reads them through the small `Tracker` plugin (`TrackerPlugin.java`).
+- **Mode**: *precise* (GPS, every 2 s) or *economy* (Wi-Fi/cell towers, every 30 s, ~20–150 m accuracy, much less battery).
+- **Auto-pause**: after 3 min within ~30 m, location is turned off; the phone's significant-motion sensor turns it back on when you move (backup check every 5 min).
 - **Battery settings** opens the app's settings page - set battery use to *Unrestricted* if your phone pauses it.
 
 Roadmap: GPX export → optional upload.

@@ -78,6 +78,22 @@ public class TrackerPlugin extends Plugin {
         call.resolve(r);
     }
 
+    /** Change mode ("precise"/"economy") and/or autoPause (true/false); applies at once if running. */
+    @PluginMethod
+    public void setOptions(PluginCall call) {
+        Context ctx = getContext();
+        String mode = call.getString("mode");
+        Boolean autoPause = call.getBoolean("autoPause");
+        if (mode != null) TrackStore.setMode(ctx, mode);
+        if (autoPause != null) TrackStore.setAutoPause(ctx, autoPause);
+        if (TrackingService.running) {
+            Intent i = new Intent(ctx, TrackingService.class);
+            i.setAction(TrackingService.ACTION_RECONFIGURE);
+            ContextCompat.startForegroundService(ctx, i);
+        }
+        call.resolve(status());
+    }
+
     @PluginMethod
     public void getStatus(PluginCall call) {
         call.resolve(status());
@@ -128,6 +144,10 @@ public class TrackerPlugin extends Plugin {
         JSObject r = new JSObject();
         r.put("running", TrackingService.running);
         r.put("gpsOff", TrackingService.gpsOff);
+        r.put("paused", TrackingService.paused);
+        r.put("provider", TrackingService.provider);
+        r.put("mode", TrackStore.mode(ctx));
+        r.put("autoPause", TrackStore.autoPause(ctx));
         r.put("count", TrackStore.count(ctx));
         r.put("total", TrackStore.total(ctx));
         Location l = TrackStore.lastFix;

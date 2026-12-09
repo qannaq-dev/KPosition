@@ -22,8 +22,12 @@ import java.util.Locale;
 final class TrackStore {
     private static final String FILE = "track.csv";
     private static final String PREFS = "kposition";
-    private static final float MAX_ACCURACY = 50f;   // ignore fixes worse than this
-    private static final float MIN_STEP = 3f;        // minimum metres between saved points
+    // Filters per mode: ignore fixes worse than MAX_ACCURACY, and steps shorter than MIN_STEP
+    private static final float PRECISE_MAX_ACCURACY = 50f, PRECISE_MIN_STEP = 3f;
+    private static final float ECONOMY_MAX_ACCURACY = 150f, ECONOMY_MIN_STEP = 20f;
+
+    static final String MODE_PRECISE = "precise";
+    static final String MODE_ECONOMY = "economy";
 
     /** Latest fix from the GPS, saved or not (for the live marker). */
     static volatile Location lastFix = null;
@@ -41,8 +45,11 @@ final class TrackStore {
     /** Returns true if the fix was saved as a new track point. */
     static synchronized boolean addFix(Context c, Location l) {
         lastFix = l;
+        boolean eco = MODE_ECONOMY.equals(mode(c));
+        float maxAcc = eco ? ECONOMY_MAX_ACCURACY : PRECISE_MAX_ACCURACY;
+        float minStep = eco ? ECONOMY_MIN_STEP : PRECISE_MIN_STEP;
         float acc = l.hasAccuracy() ? l.getAccuracy() : 999f;
-        if (acc > MAX_ACCURACY) return false;
+        if (acc > maxAcc) return false;
 
         SharedPreferences p = prefs(c);
         double total = Double.longBitsToDouble(p.getLong("total", 0L));
@@ -51,7 +58,7 @@ final class TrackStore {
             double lng0 = Double.longBitsToDouble(p.getLong("lastLng", 0L));
             float[] d = new float[1];
             Location.distanceBetween(lat0, lng0, l.getLatitude(), l.getLongitude(), d);
-            if (d[0] < Math.max(MIN_STEP, acc / 2f)) return false;
+            if (d[0] < Math.max(minStep, acc / 2f)) return false;
             total += d[0];
         }
 
@@ -106,4 +113,16 @@ final class TrackStore {
     static boolean isWanted(Context c) { return prefs(c).getBoolean("wanted", false); }
 
     static void setWanted(Context c, boolean on) { prefs(c).edit().putBoolean("wanted", on).apply(); }
+
+    /** "precise" (GPS every 2 s) or "economy" (Wi-Fi/cell towers every 30 s). */
+    static String mode(Context c) { return prefs(c).getString("mode", MODE_PRECISE); }
+
+    static void setMode(Context c, String mode) {
+        prefs(c).edit().putString("mode", MODE_ECONOMY.equals(mode) ? MODE_ECONOMY : MODE_PRECISE).apply();
+    }
+
+    /** Turn location off while standing still, back on when moving. */
+    static boolean autoPause(Context c) { return prefs(c).getBoolean("autoPause", true); }
+
+    static void setAutoPause(Context c, boolean on) { prefs(c).edit().putBoolean("autoPause", on).apply(); }
 }

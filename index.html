@@ -53,7 +53,9 @@
       <button id="gmaps">Open in Google Maps</button>
       <button id="layer">Map: streets</button>
       <button id="clear">Clear track</button>
-      <button id="battery" style="display:none">Battery settings</button>
+      <button id="mode" class="apponly" style="display:none">Mode: precise</button>
+      <button id="autopause" class="apponly on" style="display:none">Auto-pause: on</button>
+      <button id="battery" class="apponly" style="display:none">Battery settings</button>
     </div>
   </div>
 
@@ -91,6 +93,7 @@ const track = L.polyline([], { color: '#4c8dff', weight: 4, opacity: .8 }).addTo
 let follow = true, first = true, total = 0, running = false;
 let points = [];      // {lat, lng, t, acc, alt, spd}
 let lastFixT = 0;
+let appMode = 'precise', appAutoPause = true;
 
 map.on('dragstart', () => { if (follow) toggleFollow(false); });
 
@@ -124,7 +127,8 @@ function showFix(f) {   // f = {lat, lng, acc, alt, spd, hdg, t}
   $('alt').textContent = f.alt == null ? '–' : fx(f.alt, 0);
   $('time').textContent = new Date(f.t).toLocaleTimeString();
   const good = f.acc != null && f.acc <= 30;
-  setSt(`${IS_APP ? 'tracking' : 'live'} · ${good ? 'good' : 'weak'} fix`, good ? 'ok' : 'warn');
+  const label = IS_APP ? (appMode === 'economy' ? 'economy' : 'tracking') : 'live';
+  setSt(`${label} · ${good ? 'good' : 'weak'} fix`, good || appMode === 'economy' ? 'ok' : 'warn');
 }
 
 function addPoints(arr) {
@@ -171,7 +175,13 @@ async function appSync() {
   if (st.fix && st.fix.t !== lastFixT) { lastFixT = st.fix.t; showFix(st.fix); }
   else if (!st.fix && points.length && first) { map.setView(lastPoint(), 16); first = false; }
 
-  if (st.running && st.gpsOff) setSt('GPS is turned off', 'err');
+  appMode = st.mode; appAutoPause = st.autoPause;
+  $('mode').textContent = 'Mode: ' + appMode;
+  $('autopause').textContent = 'Auto-pause: ' + (appAutoPause ? 'on' : 'off');
+  $('autopause').classList.toggle('on', appAutoPause);
+
+  if (st.running && st.gpsOff) setSt('location is turned off', 'err');
+  else if (st.running && st.paused) setSt('paused · not moving', 'warn');
   else if (st.running && !st.fix) setSt('waiting for fix…', 'warn');
   else if (!st.running && !$('st').textContent.startsWith('location')) setSt('stopped');
 }
@@ -292,10 +302,22 @@ $('clear').onclick = async () => {
 
 $('battery').onclick = () => Tracker.openAppSettings();
 
+$('mode').onclick = async () => {
+  const next = appMode === 'precise' ? 'economy' : 'precise';
+  if (next === 'economy' && !confirm('Economy mode uses Wi-Fi and cell towers instead of GPS.\n\nMuch less battery, but positions are only accurate to about 20–150 m. Switch?')) return;
+  await Tracker.setOptions({ mode: next });
+  appPoll();
+};
+
+$('autopause').onclick = async () => {
+  await Tracker.setOptions({ autoPause: !appAutoPause });
+  appPoll();
+};
+
 // ---- On load ----
 setRunningUI(false);
 if (IS_APP) {
-  $('battery').style.display = '';
+  document.querySelectorAll('.apponly').forEach(b => b.style.display = '');
   appPoll();             // picks up a service that is already running
 } else {
   webLoad();
