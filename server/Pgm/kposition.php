@@ -217,6 +217,8 @@ $filesJson = json_encode($files, JSON_UNESCAPED_SLASHES);
 
     <h3>Filter</h3>
     <label class="row">Max accuracy (m) <input type="number" id="optAcc" value="50" min="1" step="5"></label>
+    <label class="row">Remove jumps <input type="checkbox" id="optJumps" checked></label>
+    <div id="jumpInfo" style="color:var(--dim);font-size:12px"></div>
     <label class="row">Break line after (min) <input type="number" id="optGap" value="5" min="1" step="1"></label>
     <label class="row">Speed scale max (km/h) <input type="number" id="optVmax" value="60" min="5" step="5"></label>
 
@@ -321,9 +323,54 @@ function pointSpeed(i, arr) {
 }
 
 // ---------- filtering ----------
+// A "jump" is a single point that shoots out and straight back:
+// both the step into it and the step out of it are much faster than
+// the trip from the point before to the point after (and than the reported speed).
+function removeJumps(arr) {
+  let removed = 0;
+  for (let pass = 0; pass < 2; pass++) {             // second pass catches double spikes
+    const keep = [];
+    for (let i = 0; i < arr.length; i++) {
+      const p = arr[i], a = keep[keep.length - 1], b = arr[i + 1];
+      if (!a || !b) { keep.push(p); continue; }
+      const dtIn = (p[0] - a[0]) / 1000, dtOut = (b[0] - p[0]) / 1000, dtSkip = (b[0] - a[0]) / 1000;
+      if (dtIn <= 0 || dtOut <= 0 || dtSkip > 120) { keep.push(p); continue; }
+      const vIn = hav(a, p) / dtIn, vOut = hav(p, b) / dtOut, vSkip = hav(a, b) / dtSkip;
+      const rep = Math.max(a[5] ?? 0, p[5] ?? 0, b[5] ?? 0);     // reported speed, m/s
+      const ref = Math.max(vSkip, rep);
+      const limit = Math.max(ref * 1.8, ref + 8);                // 8 m/s ≈ 29 km/h slack
+      const detour = hav(a, p) + hav(p, b) - hav(a, b);
+      const slack = 2 * Math.max(p[3] ?? 10, 10);                // allow for the point's accuracy
+      if (vIn > limit && vOut > limit && detour > slack) { removed++; continue; }
+
+      // Two bad points in a row: out at p, back after q
+      const q = b, c = arr[i + 2];
+      if (c && vIn > limit) {
+        const dtBack = (c[0] - q[0]) / 1000, dtSkip2 = (c[0] - a[0]) / 1000;
+        if (dtBack > 0 && dtSkip2 <= 120) {
+          const vBack = hav(q, c) / dtBack, vSkip2 = hav(a, c) / dtSkip2;
+          const ref2 = Math.max(vSkip2, rep, c[5] ?? 0);
+          const limit2 = Math.max(ref2 * 1.8, ref2 + 8);
+          if (vIn > limit2 && vBack > limit2 && hav(a, p) > slack && hav(q, c) > slack) {
+            removed += 2; i++; continue;                         // drop p and q
+          }
+        }
+      }
+      keep.push(p);
+    }
+    arr = keep;
+  }
+  return { arr, removed };
+}
+
 function refilter() {
   const maxAcc = +$('optAcc').value || 1e9;
   pts = ALL.filter(p => fileOn[p[6]] && (p[3] == null || p[3] <= maxAcc));
+  if ($('optJumps').checked) {
+    const r = removeJumps(pts);
+    pts = r.arr;
+    $('jumpInfo').textContent = r.removed ? `${r.removed} jump${r.removed > 1 ? 's' : ''} removed` : 'no jumps found';
+  } else $('jumpInfo').textContent = '';
   if (pts.length) { tMin = pts[0][0]; tMax = pts[pts.length-1][0]; if (tMax === tMin) tMax = tMin + 60000; }
   else { tMin = 0; tMax = 1; }
   selA = Math.max(selA, tMin); selB = Math.min(selB, tMax);
@@ -548,6 +595,7 @@ $('playBtn').onclick = () => togglePlay();
 // ---------- options ----------
 ['optSpeed', 'optDots', 'optGap', 'optVmax'].forEach(id => $(id).onchange = () => { drawLegend(); render(false); });
 $('optAcc').onchange = refilter;
+$('optJumps').onchange = refilter;
 $('optsBtn').onclick = () => $('main').classList.toggle('showopts');
 if (matchMedia('(max-width:760px)').matches) $('optsBtn').style.display = '';
 
