@@ -54,4 +54,11 @@ PgmData/kposition-....csv
 
 It reads every `kposition*` file (export format or raw app format), merges them and drops duplicates. Set `$PASSWORD` at the top of the file - without it the page is open to anyone who finds it.
 
-Roadmap: automatic periodic export → upload to the server.
+The viewer can hide two kinds of bad GPS data (display only - files are untouched):
+- **Remove jumps**: single points that shoot out and straight back.
+- **Remove phantom speed**: points claiming more than 15 km/h with accuracy worse than 15 m - the GPS chip "driving" the position around indoors.
+
+Roadmap:
+- Automatic periodic export → upload to the server.
+- Use the motion sensor to hold the position when the phone is still (stops indoor drift, makes auto-pause work indoors).
+- Google fused location instead of plain GPS.

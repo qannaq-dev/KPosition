@@ -218,6 +218,9 @@ $filesJson = json_encode($files, JSON_UNESCAPED_SLASHES);
     <h3>Filter</h3>
     <label class="row">Max accuracy (m) <input type="number" id="optAcc" value="50" min="1" step="5"></label>
     <label class="row">Remove jumps <input type="checkbox" id="optJumps" checked></label>
+    <label class="row">Remove phantom speed <input type="checkbox" id="optPhantom" checked></label>
+    <label class="row" style="padding-left:10px">faster than (km/h) <input type="number" id="optPhSpeed" value="15" min="1" step="1"></label>
+    <label class="row" style="padding-left:10px">unless accuracy ≤ (m) <input type="number" id="optPhAcc" value="15" min="1" step="1"></label>
     <div id="jumpInfo" style="color:var(--dim);font-size:12px"></div>
     <label class="row">Break line after (min) <input type="number" id="optGap" value="5" min="1" step="1"></label>
     <label class="row">Speed scale max (km/h) <input type="number" id="optVmax" value="60" min="5" step="5"></label>
@@ -366,11 +369,29 @@ function removeJumps(arr) {
 function refilter() {
   const maxAcc = +$('optAcc').value || 1e9;
   pts = ALL.filter(p => fileOn[p[6]] && (p[3] == null || p[3] <= maxAcc));
+  const info = [];
+  // Phantom speed: weak GPS indoors makes the chip "drive" the position along at
+  // 20-40 km/h for a few seconds. Real fast movement outdoors has good accuracy.
+  if ($('optPhantom').checked) {
+    const vLim = (+$('optPhSpeed').value || 15) / 3.6, aLim = +$('optPhAcc').value || 15;
+    const keep = [];
+    let removed = 0;
+    for (const p of pts) {
+      const prev = keep[keep.length - 1];
+      let v = p[5];
+      if (v == null && prev && p[0] > prev[0]) v = hav(prev, p) / ((p[0] - prev[0]) / 1000);
+      if (v != null && v > vLim && (p[3] ?? 999) > aLim) { removed++; continue; }
+      keep.push(p);
+    }
+    pts = keep;
+    info.push(`${removed} phantom-speed point${removed === 1 ? '' : 's'} removed`);
+  }
   if ($('optJumps').checked) {
     const r = removeJumps(pts);
     pts = r.arr;
-    $('jumpInfo').textContent = r.removed ? `${r.removed} jump${r.removed > 1 ? 's' : ''} removed` : 'no jumps found';
-  } else $('jumpInfo').textContent = '';
+    info.push(r.removed ? `${r.removed} jump${r.removed > 1 ? 's' : ''} removed` : 'no jumps found');
+  }
+  $('jumpInfo').innerHTML = info.join('<br>');
   if (pts.length) { tMin = pts[0][0]; tMax = pts[pts.length-1][0]; if (tMax === tMin) tMax = tMin + 60000; }
   else { tMin = 0; tMax = 1; }
   selA = Math.max(selA, tMin); selB = Math.min(selB, tMax);
@@ -595,7 +616,7 @@ $('playBtn').onclick = () => togglePlay();
 // ---------- options ----------
 ['optSpeed', 'optDots', 'optGap', 'optVmax'].forEach(id => $(id).onchange = () => { drawLegend(); render(false); });
 $('optAcc').onchange = refilter;
-$('optJumps').onchange = refilter;
+['optJumps', 'optPhantom', 'optPhSpeed', 'optPhAcc'].forEach(id => $(id).onchange = refilter);
 $('optsBtn').onclick = () => $('main').classList.toggle('showopts');
 if (matchMedia('(max-width:760px)').matches) $('optsBtn').style.display = '';
 
