@@ -42,4 +42,16 @@ time,time_ms,lat,lng,accuracy_m,altitude_m,speed_ms
 
 In the app it opens the Android share menu; on the web it shares or downloads the file.
 
-Roadmap: automatic periodic export → optional upload.
+## Server viewer
+
+`server/Pgm/kposition.php` shows the exported tracks on a map with a timeline. Put it in a `Pgm` folder on your web server, with the CSV files in a `PgmData` folder next to it:
+
+```
+Pgm/kposition.php
+PgmData/kposition-20261209-1350.csv
+PgmData/kposition-....csv
+```
+
+It reads every `kposition*` file (export format or raw app format), merges them and drops duplicates. Set `$PASSWORD` at the top of the file - without it the page is open to anyone who finds it.
+
+Roadmap: automatic periodic export → upload to the server.
