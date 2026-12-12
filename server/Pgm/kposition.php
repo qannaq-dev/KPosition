@@ -13,45 +13,10 @@
 $dataDir  = __DIR__ . '/../PgmData';
 $pattern  = 'kposition*';
 
-// Location history is personal. Set a password to require a login.
-// Leave empty only while testing - the page then shows a warning.
-$PASSWORD = '';
-
 // ------------------------------------------------------------------------
 
-session_start();
-
-if ($PASSWORD !== '') {
-    if (isset($_GET['logout'])) {
-        $_SESSION = [];
-        session_destroy();
-        header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
-        exit;
-    }
-    if (isset($_POST['password'])) {
-        if (hash_equals($PASSWORD, (string)$_POST['password'])) {
-            session_regenerate_id(true);
-            $_SESSION['kpos_ok'] = true;
-            header('Location: ' . strtok($_SERVER['REQUEST_URI'], '?'));
-            exit;
-        }
-        sleep(1);                      // slow down guessing
-        $loginError = true;
-    }
-    if (empty($_SESSION['kpos_ok'])) {
-        ?><!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1"><title>KPosition</title>
-        <style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0e1116;color:#e6e9ee;font:15px system-ui,sans-serif}
-        form{background:#171b22;padding:24px;border-radius:14px;display:grid;gap:10px;width:260px}
-        input,button{font:inherit;padding:10px;border-radius:9px;border:1px solid #262c36;background:#0f1319;color:inherit}
-        button{background:#4fd1a5;color:#05130e;font-weight:700;border:0}.e{color:#ff6b6b;font-size:13px}</style></head>
-        <body><form method="post"><b>KPosition</b>
-        <input type="password" name="password" placeholder="Password" autofocus>
-        <?php if (!empty($loginError)) echo '<div class="e">Wrong password</div>'; ?>
-        <button>Log in</button></form></body></html><?php
-        exit;
-    }
-}
+// Login check (shared by all pages) - stops here if not logged in
+require __DIR__ . '/auth.php';
 
 // ---- Read files ----------------------------------------------------------
 
@@ -193,9 +158,8 @@ $filesJson = json_encode($files, JSON_UNESCAPED_SLASHES);
   </div>
   <span class="sp"></span>
   <button id="optsBtn" style="display:none">Options</button>
-  <?php if ($PASSWORD !== '') echo '<a href="?logout=1">Log out</a>'; ?>
+  <?= auth_logout_link() ?>
 </header>
-<?php if ($PASSWORD === '') echo '<div class="warn">No password set - anyone who finds this page can see the location history. Set $PASSWORD at the top of kposition.php.</div>'; ?>
 
 <main id="main">
   <div id="map"></div>

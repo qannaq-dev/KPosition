@@ -1,0 +1,4 @@
+# Nothing in PgmData may be downloaded directly from the web.
+# PHP scripts in /Pgm can still read the files.
+# (Apache. On nginx, add:  location /PgmData/ { deny all; }  )
+Require all denied

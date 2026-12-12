@@ -52,7 +52,19 @@ PgmData/kposition-20261209-1350.csv
 PgmData/kposition-....csv
 ```
 
-It reads every `kposition*` file (export format or raw app format), merges them and drops duplicates. Set `$PASSWORD` at the top of the file - without it the page is open to anyone who finds it.
+It reads every `kposition*` file (export format or raw app format), merges them and drops duplicates.
+
+### Login (`server/Pgm/auth.php`)
+
+Shared login for every page in `Pgm`. Put this as the first line of a page:
+
+```php
+require __DIR__ . '/auth.php';
+```
+
+First time: open any page, choose a password, and paste the generated `$AUTH_PASSWORD_HASH = '...';` line into `auth.php`. Sessions end after 12 h idle; 10 wrong passwords lock that IP for 15 min.
+
+`server/PgmData/.htaccess` stops the data files being downloaded directly (Apache; on nginx use `location /PgmData/ { deny all; }`).
 
 The viewer can hide two kinds of bad GPS data (display only - files are untouched):
 - **Remove jumps**: single points that shoot out and straight back.
